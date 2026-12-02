@@ -49,21 +49,28 @@ RAM, never on the VPS), then fills `deploy/vps/release/` and writes
 ssh -t "$VPS_PUBLIC" 'lsb_release -ds; timedatectl | grep "Time zone"; id; free -h; df -h /; sudo ss -tlnp'
 ```
 
-Check: Ubuntu release (22.04 or newer for `docker-compose-v2`), time zone (the
-backup runs at 02:30 server time), your uid (the compose file assumes 1000;
-otherwise set `FILES_UID`/`FILES_GID` in step 8), and what already listens on
-public addresses.
+Done 2026-12-02 (read-only): Ubuntu 24.04.5, kernel 6.8.0-138; time zone
+Asia/Shanghai (UTC+8), so the 02:30 backup runs at 01:30 WIB; `ubuntu` is uid
+1000, gid 1001; only sshd (22) listens publicly; ufw active (22/tcp,
+`tailscale0`, 41641/udp); no `~/.ssh/authorized_keys`.
 
-## 2. Install Docker, Compose and rclone **[yes]**
+## 2. Install rclone **[yes]**
+
+Docker is already there: the VPS controller thread installed Docker CE 29.10
+(official `download.docker.com` repo, compose plugin 5.8.1) on 2026-12-02 at
+Thomas's request, with `/etc/docker/daemon.json` `"ip": "127.0.0.1"` and
+capped json-file logs. **Don't install Ubuntu's `docker.io`/`docker-compose-v2`
+on top: they conflict with `docker-ce`.** Only rclone is missing:
 
 ```bash
-ssh -t "$VPS_PUBLIC" 'sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 rclone && sudo systemctl enable --now docker && sudo docker version --format "{{.Server.Version}}" && sudo docker compose version'
+ssh -t "$VPS_PUBLIC" 'sudo apt-get update && sudo apt-get install -y rclone && rclone version | head -1 && docker compose version'
 ```
 
-Ubuntu's own packages, no third-party repo. The Docker daemon uses ~80–100 MB
-RAM. Nothing is built on the VPS, so no buildx is needed.
+## 3. Join the tailnet **[yes]**
 
-## 3. Install Tailscale and join the tailnet **[yes]**
+Tailscale 1.104 is already installed (`tailscaled` active, state
+`NeedsLogin`), and ufw already allows `tailscale0` and 41641/udp, so the
+script below skips the install and only logs in.
 
 Before: in the Tailscale admin console create a one-off auth key (not
 reusable; optionally pre-approved). Keep it in your clipboard only.
@@ -81,6 +88,19 @@ tailnet IP. The key goes through a temporary 0600 file that is deleted.
 After: in the admin console, **disable key expiry** for `vps-main` so it
 doesn't drop off the tailnet in 180 days.
 
+## 3b. SSH key login for the tunnel **[yes]**
+
+The VPS has no `~/.ssh/authorized_keys` yet (login is by password). The
+always-on tunnel (step 12) runs with `BatchMode`, so it needs a key:
+
+```bash
+ssh-copy-id -i ~/.ssh/id_ed25519.pub "$VPS_PUBLIC"
+ssh -o BatchMode=yes "$VPS_PUBLIC" true && echo key login ok
+```
+
+Adds only your public key; password login stays as it is (turning it off is
+the separate hardening decision 1b in the sumopod project).
+
 ## 4. Check the tailnet path from WSL **[local]**
 
 ```bash
@@ -94,12 +114,12 @@ From here on use `$VPS`.
 
 ```bash
 ssh -t "$VPS" 'sudo mkdir -p /srv/excalidraw/drawings /opt/excalidraw/releases \
-  && sudo chown 1000:1000 /srv/excalidraw/drawings \
+  && sudo chown "$(id -u):$(id -g)" /srv/excalidraw/drawings \
   && sudo chown "$(id -u):$(id -g)" /opt/excalidraw/releases \
   && sudo chmod 750 /srv/excalidraw /srv/excalidraw/drawings'
 ```
 
-(Use the uid from step 1 instead of `1000` if it differs.)
+(`ubuntu` is uid 1000, gid 1001 on `vps-main`.)
 
 ## 6. Migrate the drawings (32 MB) **[yes]**
 
@@ -125,10 +145,11 @@ rsync -a deploy/vps/release/ "$VPS":/opt/excalidraw/releases/"$REV"/
 ## 8. Start the containers **[yes]**
 
 ```bash
-ssh -t "$VPS" "cd /opt/excalidraw/releases/$REV && sudo docker compose up -d && sudo docker compose ps"
+ssh -t "$VPS" 'cd /opt/excalidraw/releases/'"$REV"' && sudo FILES_UID=$(id -u) FILES_GID=$(id -g) docker compose up -d && sudo docker compose ps'
 ```
 
-(If your uid isn't 1000: `sudo FILES_UID=<uid> FILES_GID=<gid> docker compose up -d`.)
+`FILES_UID`/`FILES_GID` make the file server run as `ubuntu` (1000:1001), the
+owner of `/srv/excalidraw/drawings`.
 
 Pulls `nginx:1.28-alpine` (~20 MB) and `node:22-alpine` (~55 MB).
 
@@ -263,7 +284,7 @@ sessions afterwards and check with `list_drawings`. For agy:
 deploy/vps/package.sh                                                  # [local]
 REV=$(cat deploy/vps/release/REVISION)
 rsync -a deploy/vps/release/ "$VPS":/opt/excalidraw/releases/"$REV"/   # [yes]
-ssh -t "$VPS" "cd /opt/excalidraw/releases/$REV && sudo docker compose up -d"   # [yes]
+ssh -t "$VPS" 'cd /opt/excalidraw/releases/'"$REV"' && sudo FILES_UID=$(id -u) FILES_GID=$(id -g) docker compose up -d'   # [yes]
 ```
 
 Compose recreates both containers with the new mounts (the project name is

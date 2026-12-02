@@ -42,7 +42,16 @@ item disappears).
 
 - Ubuntu host `VM-8-91-ubuntu`, 2 cores, 1.9 GiB RAM (1.5 GiB available), 1.9 GiB swap, 31 GB free.
 - Running services include `ssh`, `fail2ban`, `cron`, `unattended-upgrades`, `tat_agent` (provider agent).
-- **No Docker and no Tailscale** installed. RUNBOOK steps 2–3 install them.
+- **No Docker and no Tailscale** at 22:58 VPS time. Since then (23:12–23:17,
+  VPS controller thread, at Thomas's request): Docker CE 29.10.1 + compose
+  plugin 5.8.1 from the official repo, `daemon.json` `"ip": "127.0.0.1"`,
+  `ubuntu` in the `docker` group; Tailscale 1.104.7 installed, `NeedsLogin`.
+  ufw active: 22/tcp, `tailscale0`, 41641/udp. RUNBOOK steps 2–3 adjusted
+  (rclone only; Tailscale login only).
+- Runbook step 1 (read-only, 2026-12-03 00:15 VPS time): Ubuntu 24.04.5, time
+  zone Asia/Shanghai (UTC+8), `ubuntu` uid 1000 / gid 1001, only sshd listens
+  publicly, password + root SSH login on, no `authorized_keys`, rclone 1.60.1
+  available from Ubuntu.
 - Two failed units, `fwupd` and `fwupd-refresh` (firmware updater, harmless on a VM).
 
 ## Agent scripts after the move
@@ -150,8 +159,7 @@ only exists inside a container network.
 
 ## Still open
 
-- VPS time zone (backup at 02:30 server time) and the login uid (assumed
-  1000): RUNBOOK step 1 shows both.
-- SSH key login to the VPS is needed for the always-on tunnel unit. The
-  `vps-main` secret has an `SSH_KEY` field; check that `ssh "$VPS" true` works
-  without a password.
+- Answered by step 1: time zone UTC+8 (backup 01:30 WIB), uid 1000 / gid 1001
+  (runbook now passes `FILES_UID`/`FILES_GID`).
+- SSH key login is not set up (password only); RUNBOOK step 3b adds Thomas's
+  `id_ed25519.pub` for the tunnel.
