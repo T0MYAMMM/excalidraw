@@ -1,0 +1,273 @@
+# Deploy Excalidraw to `vps-main` over Tailscale (no rembg)
+
+Every step that runs on the VPS, writes to the S3 bucket or changes the local
+MCP setup is marked **[yes]**: run it only after Thomas says yes to that step.
+Steps marked **[local]** only touch WSL.
+
+Background, design choices and open points: [NOTES.md](NOTES.md).
+
+## What ends up on the VPS
+
+| Path | What |
+| --- | --- |
+| `/opt/excalidraw/releases/<rev>/` | one folder per release: `docker-compose.yml`, `nginx.conf`, `html/` (static build), `file-server/server.mjs`, scripts |
+| `/srv/excalidraw/drawings/` | the drawings (`.drawings-root`, `*.excalidraw`, `.trash/`), owned by uid 1000 |
+| containers `excalidraw` (nginx:1.28-alpine) and `excalidraw-files` (node:22-alpine) | compose project `excalidraw`, port `127.0.0.1:3000` only |
+| `tailscale serve` | `https://vps-main.<tailnet>.ts.net` → `http://127.0.0.1:3000`, tailnet only |
+| `/etc/excalidraw/backup.env` (root, 600), `/usr/local/sbin/excalidraw-backup`, `/etc/cron.d/excalidraw-backup` | nightly backup to the S3 bucket |
+
+No rembg: no image, no model, no container. `/api/rembg/` answers
+`503 {"error":"background removal is not available on this server"}` and the
+app shows "Couldn't remove the background: background removal failed (503)".
+
+## Variables used below
+
+Set these in the WSL shell first (values are not stored in the repo):
+
+```bash
+cd ~/references/diagramming/excalidraw-deploy   # the deploy/vps-tailscale worktree
+VPS_PUBLIC=<user>@<public IP or host>   # from vps-main_*.env; only until Tailscale is up
+VPS=<user>@vps-main                     # over the tailnet (MagicDNS), from step 4 on
+TAILNET=<tailnet>                       # `tailscale status --json | jq -r .MagicDNSSuffix` → <tailnet>.ts.net
+REV=$(cat deploy/vps/release/REVISION)  # after step 0
+```
+
+## 0. Build and package in WSL **[local]**
+
+```bash
+deploy/vps/package.sh
+```
+
+Runs `yarn install --frozen-lockfile` and `yarn build:app:docker` (needs ~4 GB
+RAM, never on the VPS), then fills `deploy/vps/release/` and writes
+`deploy/vps/excalidraw-<rev>.tar.gz`. With an existing build:
+`SKIP_BUILD=1 deploy/vps/package.sh`.
+
+## 1. Read-only look at the VPS **[yes]**
+
+```bash
+ssh -t "$VPS_PUBLIC" 'lsb_release -ds; timedatectl | grep "Time zone"; id; free -h; df -h /; sudo ss -tlnp'
+```
+
+Check: Ubuntu release (22.04 or newer for `docker-compose-v2`), time zone (the
+backup runs at 02:30 server time), your uid (the compose file assumes 1000;
+otherwise set `FILES_UID`/`FILES_GID` in step 8), and what already listens on
+public addresses.
+
+## 2. Install Docker, Compose and rclone **[yes]**
+
+```bash
+ssh -t "$VPS_PUBLIC" 'sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 rclone && sudo systemctl enable --now docker && sudo docker version --format "{{.Server.Version}}" && sudo docker compose version'
+```
+
+Ubuntu's own packages, no third-party repo. The Docker daemon uses ~80–100 MB
+RAM. Nothing is built on the VPS, so no buildx is needed.
+
+## 3. Install Tailscale and join the tailnet **[yes]**
+
+Before: in the Tailscale admin console create a one-off auth key (not
+reusable; optionally pre-approved). Keep it in your clipboard only.
+
+```bash
+scp deploy/vps/tailscale-setup.sh "$VPS_PUBLIC":/tmp/tailscale-setup.sh
+ssh -t "$VPS_PUBLIC" 'sudo bash /tmp/tailscale-setup.sh && rm /tmp/tailscale-setup.sh'
+```
+
+The script installs Tailscale with the official installer
+(`curl -fsSL https://tailscale.com/install.sh | sh`), asks for the auth key
+without echoing it, runs `tailscale up --hostname=vps-main`, and prints the
+tailnet IP. The key goes through a temporary 0600 file that is deleted.
+
+After: in the admin console, **disable key expiry** for `vps-main` so it
+doesn't drop off the tailnet in 180 days.
+
+## 4. Check the tailnet path from WSL **[local]**
+
+```bash
+tailscale ping vps-main
+ssh "$VPS" true && echo ok      # SSH still uses the normal sshd, now over the tailnet
+```
+
+From here on use `$VPS`.
+
+## 5. Create the folders **[yes]**
+
+```bash
+ssh -t "$VPS" 'sudo mkdir -p /srv/excalidraw/drawings /opt/excalidraw/releases \
+  && sudo chown 1000:1000 /srv/excalidraw/drawings \
+  && sudo chown "$(id -u):$(id -g)" /opt/excalidraw/releases \
+  && sudo chmod 750 /srv/excalidraw /srv/excalidraw/drawings'
+```
+
+(Use the uid from step 1 instead of `1000` if it differs.)
+
+## 6. Migrate the drawings (32 MB) **[yes]**
+
+The local stack is down, so nothing writes to `~/drawings` meanwhile. Don't run
+agent-section scripts between this step and step 11.
+
+```bash
+rsync -a --info=stats1 ~/drawings/ "$VPS":/srv/excalidraw/drawings/
+# verify: both sides must print the same hash
+(cd ~/drawings && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum)
+ssh "$VPS" 'cd /srv/excalidraw/drawings && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum'
+```
+
+`.drawings-root` is copied along; the file server refuses to start without it.
+`rsync` without `--delete` never removes anything on the VPS.
+
+## 7. Copy the release **[yes]**
+
+```bash
+rsync -a deploy/vps/release/ "$VPS":/opt/excalidraw/releases/"$REV"/
+```
+
+## 8. Start the containers **[yes]**
+
+```bash
+ssh -t "$VPS" "cd /opt/excalidraw/releases/$REV && sudo docker compose up -d && sudo docker compose ps"
+```
+
+(If your uid isn't 1000: `sudo FILES_UID=<uid> FILES_GID=<gid> docker compose up -d`.)
+
+Pulls `nginx:1.28-alpine` (~20 MB) and `node:22-alpine` (~55 MB).
+
+## 9. Check on the VPS **[yes]** (read-only)
+
+```bash
+ssh "$VPS" 'curl -sf http://127.0.0.1:3000/ -o /dev/null && echo app ok;
+  curl -sf http://127.0.0.1:3000/api/files | head -c 300; echo;
+  curl -s -o /dev/null -w "rembg %{http_code}\n" -X POST http://127.0.0.1:3000/api/rembg/api/remove;
+  ss -tln | grep -E ":(3000|80|443)\b"'
+```
+
+Expect `app ok`, a JSON list with `aws-data-engineer-associate`, `rembg 503`,
+and port 3000 only on `127.0.0.1`.
+
+## 10. Expose on the tailnet **[yes]**
+
+```bash
+ssh -t "$VPS" 'sudo tailscale serve --bg --https=443 http://127.0.0.1:3000 && sudo tailscale serve status'
+```
+
+Then from WSL **[local]**:
+
+```bash
+curl -sf "https://vps-main.$TAILNET.ts.net/api/files" | head -c 300; echo
+```
+
+and open `https://vps-main.<tailnet>.ts.net` in the browser (see "Reaching
+it from Windows" below). The first HTTPS request fetches the certificate and
+can take a few seconds. `tailscale serve` settings survive reboots.
+
+Off switch: `sudo tailscale serve --https=443 off`.
+
+## 11. Nightly backup to the S3 bucket **[yes]** per command
+
+a) Credentials file (paste the five S3 values from `s3-main_*.env` into the
+editor; nothing passes through a command line or the repo):
+
+```bash
+ssh -t "$VPS" 'sudo install -d -m 700 /etc/excalidraw \
+  && sudo install -m 600 -o root -g root /dev/null /etc/excalidraw/backup.env \
+  && sudo nano /etc/excalidraw/backup.env'
+```
+
+Keys: see `backup.env.example` (`ENDPOINT`, `REGION`, `BUCKET`,
+`ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`; optional `BACKUP_PREFIX`,
+`RETENTION_DAYS`).
+
+b) Install the script and the cron entry:
+
+```bash
+ssh -t "$VPS" "cd /opt/excalidraw/releases/$REV \
+  && sudo install -m 700 -o root -g root backup-drawings.sh /usr/local/sbin/excalidraw-backup \
+  && sudo install -m 644 -o root -g root excalidraw-backup.cron /etc/cron.d/excalidraw-backup"
+```
+
+c) First run by hand (uploads one ~10 MB archive to the bucket):
+
+```bash
+ssh -t "$VPS" 'sudo /usr/local/sbin/excalidraw-backup'
+```
+
+d) Confirm from WSL with the read-only `s3_status` tool **[local]**:
+
+```bash
+cd ~/tools/sumopod && SUMOPOD_SECRETS_DIR=~/hamish-mycroft/secrets/sumopod .venv/bin/python -m sumopod_mcp --call s3_status
+```
+
+Log on the VPS: `/var/log/excalidraw-backup.log`.
+
+## 12. Point the MCP server at the VPS **[yes]** (local config change)
+
+Not done yet. For each Claude profile:
+
+```bash
+for p in personal kaltimku; do
+  CLAUDE_CONFIG_DIR=~/.claude-profiles/$p claude mcp remove excalidraw-files --scope user
+  CLAUDE_CONFIG_DIR=~/.claude-profiles/$p claude mcp add excalidraw-files --scope user \
+    -e EXCALIDRAW_URL="https://vps-main.$TAILNET.ts.net" \
+    -- node ~/references/diagramming/excalidraw/mcp-server/index.mjs
+done
+```
+
+(The plain `~/.claude.json` has an `excalidraw-files` entry too; repeat
+without `CLAUDE_CONFIG_DIR` if that config is still used. For agy:
+`agy mcp remove excalidraw-files` then add it again with the same env.) Restart
+the Claude sessions afterwards. Check with `list_drawings`.
+
+Alternative that needs no MCP change: the SSH tunnel in NOTES.md
+("Agent scripts after the move").
+
+## 13. Retire the local copy **[yes]** (local)
+
+Once steps 9–11 pass, stop anything from writing to the old folder by renaming
+it, so a stray script fails loudly instead of editing a stale copy:
+
+```bash
+mv ~/drawings ~/drawings.pre-vps-20261202
+```
+
+Keep it until a few nightly backups exist. For scripts that read
+`~/drawings` directly, see NOTES.md.
+
+## Updating later
+
+```bash
+deploy/vps/package.sh                                                  # [local]
+REV=$(cat deploy/vps/release/REVISION)
+rsync -a deploy/vps/release/ "$VPS":/opt/excalidraw/releases/"$REV"/   # [yes]
+ssh -t "$VPS" "cd /opt/excalidraw/releases/$REV && sudo docker compose up -d"   # [yes]
+```
+
+Compose recreates both containers with the new mounts (the project name is
+always `excalidraw`). Rollback: the same `docker compose up -d` from the
+previous release folder. Old release folders are ~50 MB each; remove them by
+hand when you no longer need them **[yes]**.
+
+## Restore from a backup **[yes]**
+
+```bash
+ssh -t "$VPS" 'sudo bash -c ". /etc/excalidraw/backup.env; export RCLONE_CONFIG_B_TYPE=s3 RCLONE_CONFIG_B_PROVIDER=Other RCLONE_CONFIG_B_ENDPOINT=\$ENDPOINT RCLONE_CONFIG_B_REGION=\${REGION:-us-east-1} RCLONE_CONFIG_B_ACCESS_KEY_ID=\$ACCESS_KEY_ID RCLONE_CONFIG_B_SECRET_ACCESS_KEY=\$SECRET_ACCESS_KEY RCLONE_CONFIG_B_FORCE_PATH_STYLE=true; rclone lsl b:\$BUCKET/\${BACKUP_PREFIX:-excalidraw/drawings}/ | tail -5"'
+```
+
+Then copy one archive down with `rclone copyto` the same way, unpack it into a
+new folder (`/srv/excalidraw/restore-<date>`), and copy single drawings back
+into `/srv/excalidraw/drawings/` (they appear in the Files tab within 5 s).
+Never unpack over the live folder.
+
+## Reaching it from Windows / WSL
+
+- **WSL**: Tailscale already runs inside WSL (node `<wsl-node>`), so
+  `https://vps-main.<tailnet>.ts.net` works from WSL as soon as step 3 is done.
+- **Windows browser**, either:
+  1. install the Tailscale Windows app and sign in to the same tailnet (the
+     Windows node `<windows-node>` is registered but offline for 159 days), then
+     open `https://vps-main.<tailnet>.ts.net`; or
+  2. without Tailscale on Windows: in WSL run
+     `ssh -N -L 3000:127.0.0.1:3000 "$VPS"` and open `http://localhost:3000`
+     (WSL forwards localhost ports to Windows). The same tunnel keeps the
+     agent scripts working, see NOTES.md.
+- HTTPS certificates must be enabled for the tailnet (they are: the WSL node
+  already has a cert domain). MagicDNS must be on.
