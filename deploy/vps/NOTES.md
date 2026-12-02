@@ -115,8 +115,6 @@ tunnel (above) no MCP change is needed at all; pick one.
 
 ## Tests run locally (2026-12-02)
 
-See the result summary of this task; in short:
-
 - `node --test file-server/server.nodetest.mjs`: 12/12 pass.
 - `nginx -t` on `deploy/vps/nginx.conf` with a throwaway nginx 1.24 binary
   (Ubuntu `.deb` extracted into a scratch folder, no root, no Docker), then
@@ -132,7 +130,8 @@ See the result summary of this task; in short:
 - `shellcheck` 0.11 on all three scripts: clean. `bash -n`: ok.
 - Compose file parsed as YAML; `docker compose config` not run (no Docker in
   WSL right now).
-- Production build: see the result summary (`yarn build:app:docker` in WSL).
+- Production build in WSL: `corepack yarn install --frozen-lockfile` + `yarn build:app:docker` succeeded (Vite built in ~31 s, `excalidraw-app/build` 47 MB); `SKIP_BUILD=1 deploy/vps/package.sh` produced `release/` (47 MB) and the tarball.
+- `vitest run excalidraw-app/background-removal.test.ts packages/excalidraw/tests/removeImageBackground.test.tsx`: 8/8 pass.
 
 Not tested: the compose stack itself, `tailscale-setup.sh`, the rclone upload
 (needs the bucket), and the Docker DNS resolver path (`127.0.0.11`), which
