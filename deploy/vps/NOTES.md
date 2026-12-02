@@ -163,3 +163,21 @@ only exists inside a container network.
   (runbook now passes `FILES_UID`/`FILES_GID`).
 - SSH key login is not set up (password only); RUNBOOK step 3b adds Thomas's
   `id_ed25519.pub` for the tunnel.
+
+## Deployed 2026-12-02 (WIB) / 2026-12-03 00:2x–00:3x VPS time
+
+Steps 1–13 run with Thomas's yes; step 14 (MCP URL switch) not run, the tunnel covers it.
+
+- Release `7180c4f24` in `/opt/excalidraw/releases/7180c4f24`, started with
+  `FILES_UID=1000 FILES_GID=1001`. Containers `excalidraw` (~3 MB RAM) and
+  `excalidraw-files` (~13 MB). Port 3000 on 127.0.0.1 only.
+- `tailscale serve` → `https://vps-main.<tailnet>.ts.net` (200; `/api/files`
+  lists the drawing; rembg 503).
+- Drawings migrated (5 files, identical hashes). Backup installed; first
+  archive 5.3 MB in the bucket; cron 02:30 VPS time (01:30 WIB), 90-day retention.
+- WSL: `excalidraw-tunnel.service` (systemd user unit) active, localhost:3000
+  reaches the VPS. Original folder kept as `~/drawings.pre-vps-20261202`;
+  `~/drawings` is now the `.vps-mirror` copy (`pull-drawings.sh` to refresh).
+- Two runbook fixes found on the way: `/srv/excalidraw` must be 755 (750
+  locked `ubuntu` out of the drawings folder), and the hash check sorts with
+  `LC_ALL=C` (WSL and the VPS sort `.trash/` differently).
