@@ -12,8 +12,8 @@ Nothing has been run on the VPS. The steps are in [RUNBOOK.md](RUNBOOK.md).
 | Releases | `/opt/excalidraw/releases/<git rev>/`, `docker compose up -d` from the folder you want | Rollback is `up -d` in the previous folder. Compose project name is pinned (`name: excalidraw`), so the folder name doesn't matter. |
 | rembg | none: `/api/rembg/` returns `503` JSON from nginx | Decision 2026-12-02. No `rembg` upstream in nginx, so nginx can't fail on it. |
 | file-server upstream | resolved per request (`resolver 127.0.0.11`, `proxy_pass $file_server`) | nginx refuses to start when a `proxy_pass` host doesn't resolve. With a variable it starts even while `excalidraw-files` is restarting (e.g. `.drawings-root` missing) and answers 502 until it's back. |
-| Ports | `127.0.0.1:3000:80` only | Docker's iptables rules bypass ufw, so publishing on `0.0.0.0` would be public even with a firewall. Loopback-only can't leak. |
-| Exposure | `tailscale serve --https=443 → http://127.0.0.1:3000` | HTTPS on `vps-main.<tailnet>.ts.net` with a real certificate (secure context for the PWA service worker and clipboard APIs), tailnet only. Binding to the Tailscale IP instead would race `tailscaled` at boot. |
+| Ports | `127.0.0.1:3579:80` only | Docker's iptables rules bypass ufw, so publishing on `0.0.0.0` would be public even with a firewall. Loopback-only can't leak. |
+| Exposure | `tailscale serve --https=443 → http://127.0.0.1:3579` | HTTPS on `vps-main.<tailnet>.ts.net` with a real certificate (secure context for the PWA service worker and clipboard APIs), tailnet only. Binding to the Tailscale IP instead would race `tailscaled` at boot. |
 | Data | `/srv/excalidraw/drawings`, uid 1000, with `.drawings-root` | Same layout as `~/drawings`; the file server's marker check still guards against a missing folder. |
 | Backup | `tar.gz` of the whole folder (incl. `.trash/`) to `<bucket>/excalidraw/drawings/drawings-<UTC>.tar.gz` nightly, rclone configured from env vars | 32 MB compresses to roughly 10 MB/night. `RETENTION_DAYS=90` (decided 2026-12-02) keeps ~1 GB; the script itself deletes nothing unless the variable is set (≥ 7). Credentials only in `/etc/excalidraw/backup.env` (root, 600); the script refuses other owners/modes. |
 | Memory | `mem_limit` 128 MB (nginx), 384 MB (file-server); Docker daemon ~100 MB | Fits next to the ~420 MB already used; 1.9 GiB swap as headroom. |
@@ -79,7 +79,7 @@ The agy agents they start use the `excalidraw-files` MCP, which follows
 
 Decided 2026-12-02 (RUNBOOK steps 12–13):
 
-1. **SSH tunnel** `localhost:3000 → vps-main:127.0.0.1:3000` over the tailnet,
+1. **SSH tunnel** `localhost:3000 → vps-main:127.0.0.1:3579` over the tailnet,
    always on as the systemd user unit `excalidraw-tunnel.service` (or
    `tunnel.sh` on demand). Every hard-coded `http://localhost:3000`, the MCP
    default and a Windows browser on `localhost:3000` keep working. Port 3000

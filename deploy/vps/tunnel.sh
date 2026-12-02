@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Forwards local port 3000 (WSL) to the app on the VPS over the tailnet, so
+# Forwards local ports 3579 and 3000 (WSL) to the app (VPS 127.0.0.1:3579) on the VPS over the tailnet, so
 # everything that uses http://localhost:3000 keeps working after the move:
 # the agent-section scripts, agy_sections.py, the excalidraw-files MCP (its
 # default EXCALIDRAW_URL) and a Windows browser on http://localhost:3000.
@@ -16,16 +16,21 @@ vps=${1:-${VPS:-}}
   echo "usage: $0 <user>@vps-main   (or set VPS)" >&2
   exit 1
 }
-local_port=${LOCAL_PORT:-3000}
+local_port=${LOCAL_PORT:-3579}
+# 3000 too, for scripts and the MCP that have localhost:3000 hard-coded
+compat_port=${COMPAT_PORT:-3000}
 
-if ss -tln | grep -q "127.0.0.1:$local_port "; then
-  echo "port $local_port is already in use (tunnel already running, or a local stack?)" >&2
-  exit 1
-fi
+for p in "$local_port" "$compat_port"; do
+  if ss -tln | grep -q "127.0.0.1:$p "; then
+    echo "port $p is already in use (tunnel already running, or a local stack?)" >&2
+    exit 1
+  fi
+done
 
 exec ssh -N \
   -o ExitOnForwardFailure=yes \
   -o ServerAliveInterval=30 \
   -o ServerAliveCountMax=3 \
-  -L "127.0.0.1:$local_port:127.0.0.1:3000" \
+  -L "127.0.0.1:$local_port:127.0.0.1:3579" \
+  -L "127.0.0.1:$compat_port:127.0.0.1:3579" \
   "$vps"

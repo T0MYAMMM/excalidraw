@@ -12,8 +12,8 @@ Background, design choices and open points: [NOTES.md](NOTES.md).
 | --- | --- |
 | `/opt/excalidraw/releases/<rev>/` | one folder per release: `docker-compose.yml`, `nginx.conf`, `html/` (static build), `file-server/server.mjs`, scripts |
 | `/srv/excalidraw/drawings/` | the drawings (`.drawings-root`, `*.excalidraw`, `.trash/`), owned by uid 1000 |
-| containers `excalidraw` (nginx:1.28-alpine) and `excalidraw-files` (node:22-alpine) | compose project `excalidraw`, port `127.0.0.1:3000` only |
-| `tailscale serve` | `https://vps-main.<tailnet>.ts.net` → `http://127.0.0.1:3000`, tailnet only |
+| containers `excalidraw` (nginx:1.28-alpine) and `excalidraw-files` (node:22-alpine) | compose project `excalidraw`, port `127.0.0.1:3579` only |
+| `tailscale serve` | `https://vps-main.<tailnet>.ts.net` → `http://127.0.0.1:3579`, tailnet only |
 | `/etc/excalidraw/backup.env` (root, 600), `/usr/local/sbin/excalidraw-backup`, `/etc/cron.d/excalidraw-backup` | nightly backup to the S3 bucket |
 
 No rembg: no image, no model, no container. `/api/rembg/` answers
@@ -156,9 +156,9 @@ Pulls `nginx:1.28-alpine` (~20 MB) and `node:22-alpine` (~55 MB).
 ## 9. Check on the VPS **[yes]** (read-only)
 
 ```bash
-ssh "$VPS" 'curl -sf http://127.0.0.1:3000/ -o /dev/null && echo app ok;
-  curl -sf http://127.0.0.1:3000/api/files | head -c 300; echo;
-  curl -s -o /dev/null -w "rembg %{http_code}\n" -X POST http://127.0.0.1:3000/api/rembg/api/remove;
+ssh "$VPS" 'curl -sf http://127.0.0.1:3579/ -o /dev/null && echo app ok;
+  curl -sf http://127.0.0.1:3579/api/files | head -c 300; echo;
+  curl -s -o /dev/null -w "rembg %{http_code}\n" -X POST http://127.0.0.1:3579/api/rembg/api/remove;
   ss -tln | grep -E ":(3000|80|443)\b"'
 ```
 
@@ -168,7 +168,7 @@ and port 3000 only on `127.0.0.1`.
 ## 10. Expose on the tailnet **[yes]**
 
 ```bash
-ssh -t "$VPS" 'sudo tailscale serve --bg --https=443 http://127.0.0.1:3000 && sudo tailscale serve status'
+ssh -t "$VPS" 'sudo tailscale serve --bg --https=443 http://127.0.0.1:3579 && sudo tailscale serve status'
 ```
 
 Then from WSL **[local]**:
