@@ -313,5 +313,9 @@ Never unpack over the live folder.
      open `https://vps-main.<tailnet>.ts.net`; or
   2. without Tailscale on Windows: with the tunnel from step 12 running, open
      `http://localhost:3000` (WSL forwards localhost ports to Windows).
+     **This is the setup in use (2026-12-02):** Thomas has no admin rights to
+     install Tailscale on Windows. Verified: Windows `curl.exe` gets 200 from
+     `http://localhost:3000`. The tunnel unit runs with user lingering on, so it
+     stays up while WSL runs, without an open terminal.
 - HTTPS certificates must be enabled for the tailnet (they are: the WSL node
   already has a cert domain). MagicDNS must be on.
