@@ -116,7 +116,7 @@ From here on use `$VPS`.
 ssh -t "$VPS" 'sudo mkdir -p /srv/excalidraw/drawings /opt/excalidraw/releases \
   && sudo chown "$(id -u):$(id -g)" /srv/excalidraw/drawings \
   && sudo chown "$(id -u):$(id -g)" /opt/excalidraw/releases \
-  && sudo chmod 750 /srv/excalidraw /srv/excalidraw/drawings'
+  && sudo chmod 755 /srv/excalidraw && sudo chmod 750 /srv/excalidraw/drawings'
 ```
 
 (`ubuntu` is uid 1000, gid 1001 on `vps-main`.)
