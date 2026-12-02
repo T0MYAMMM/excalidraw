@@ -129,8 +129,8 @@ agent-section scripts between this step and step 13.
 ```bash
 rsync -a --info=stats1 ~/drawings/ "$VPS":/srv/excalidraw/drawings/
 # verify: both sides must print the same hash
-(cd ~/drawings && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum)
-ssh "$VPS" 'cd /srv/excalidraw/drawings && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum'
+(cd ~/drawings && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum)
+ssh "$VPS" 'cd /srv/excalidraw/drawings && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum'
 ```
 
 `.drawings-root` is copied along; the file server refuses to start without it.
