@@ -15,7 +15,7 @@ Nothing has been run on the VPS. The steps are in [RUNBOOK.md](RUNBOOK.md).
 | Ports | `127.0.0.1:3000:80` only | Docker's iptables rules bypass ufw, so publishing on `0.0.0.0` would be public even with a firewall. Loopback-only can't leak. |
 | Exposure | `tailscale serve --https=443 → http://127.0.0.1:3000` | HTTPS on `vps-main.<tailnet>.ts.net` with a real certificate (secure context for the PWA service worker and clipboard APIs), tailnet only. Binding to the Tailscale IP instead would race `tailscaled` at boot. |
 | Data | `/srv/excalidraw/drawings`, uid 1000, with `.drawings-root` | Same layout as `~/drawings`; the file server's marker check still guards against a missing folder. |
-| Backup | `tar.gz` of the whole folder (incl. `.trash/`) to `<bucket>/excalidraw/drawings/drawings-<UTC>.tar.gz` nightly, rclone configured from env vars | 32 MB compresses to roughly 10 MB/night, ~3.5 GB/year if nothing is pruned. `RETENTION_DAYS` (≥ 7) enables pruning; unset by default so nothing is deleted. Credentials only in `/etc/excalidraw/backup.env` (root, 600); the script refuses other owners/modes. |
+| Backup | `tar.gz` of the whole folder (incl. `.trash/`) to `<bucket>/excalidraw/drawings/drawings-<UTC>.tar.gz` nightly, rclone configured from env vars | 32 MB compresses to roughly 10 MB/night. `RETENTION_DAYS=90` (decided 2026-12-02) keeps ~1 GB; the script itself deletes nothing unless the variable is set (≥ 7). Credentials only in `/etc/excalidraw/backup.env` (root, 600); the script refuses other owners/modes. |
 | Memory | `mem_limit` 128 MB (nginx), 384 MB (file-server); Docker daemon ~100 MB | Fits next to the ~420 MB already used; 1.9 GiB swap as headroom. |
 
 Alternative not chosen: no Docker at all (Ubuntu's `nginx` package + a systemd
@@ -68,36 +68,41 @@ hard-coded**, so after the move they need the app on local port 3000 too.
 The agy agents they start use the `excalidraw-files` MCP, which follows
 `EXCALIDRAW_URL`.
 
-Proposal, no code change needed now:
+Decided 2026-12-02 (RUNBOOK steps 12–13):
 
-1. **SSH tunnel while working on note maps** (WSL):
-   `ssh -N -L 3000:127.0.0.1:3000 <user>@vps-main`. `http://localhost:3000`
-   then reaches the VPS app, so every hard-coded URL, the MCP default
-   (`EXCALIDRAW_URL` unset) and a Windows browser on `localhost:3000` keep
-   working. It goes over the tailnet; port 3000 on the VPS stays loopback-only.
-2. **Read-only mirror for the direct reads**: before a dry run, `validate.py`
-   or `merge.mjs`, refresh a local copy:
-   `rsync -a --delete <user>@vps-main:/srv/excalidraw/drawings/ ~/drawings/`.
-   Only scripts read it; all writes go through the API to the VPS. (RUNBOOK
-   step 13 renames the old folder first so nothing edits the stale copy.)
-3. **Later, small code change** (separate task): read `EXCALIDRAW_URL`
-   (default `http://localhost:3000`) in the scripts' `createClient(...)` calls
-   and `agy_sections.py`, and load scenes for dry runs / validation with
-   `GET /api/files/<name>` instead of the file. Then no tunnel or mirror is
-   needed.
+1. **SSH tunnel** `localhost:3000 → vps-main:127.0.0.1:3000` over the tailnet,
+   always on as the systemd user unit `excalidraw-tunnel.service` (or
+   `tunnel.sh` on demand). Every hard-coded `http://localhost:3000`, the MCP
+   default and a Windows browser on `localhost:3000` keep working. Port 3000
+   on the VPS stays loopback-only.
+2. **Read-only mirror** for the direct reads: `pull-drawings.sh` makes
+   `~/drawings` an rsync copy of the VPS folder (marker `.vps-mirror`; refuses
+   to touch an unmarked folder). Run it before `validate.py`, `merge.mjs` or a
+   dry run. All writes still go through the API to the VPS.
+3. **Later, small code change** (separate task, not started): read
+   `EXCALIDRAW_URL` (default `http://localhost:3000`) in the scripts'
+   `createClient(...)` calls and `agy_sections.py`, and load scenes for dry
+   runs and validation with `GET /api/files/<name>`. Then neither tunnel nor
+   mirror is needed.
 
-Until one of these is in place, don't run the agent-section scripts against
-the VPS data, and don't run them between RUNBOOK steps 6 and 13 (the local
-stack is down anyway, so their API writes would just fail).
+Risk to know: if a script reads the mirror and then writes through the API,
+it may base the write on a copy older than the VPS file. `modify()` in the
+write paths re-reads through the API and handles 412, so only `merge.mjs`
+(which reads `svc-*` drawings from the mirror as input) depends on a fresh
+pull.
 
 ## MCP switch
 
 Registered today as `node .../excalidraw/mcp-server/index.mjs` with no env, in
 `~/.claude-profiles/personal/.claude.json`, `~/.claude-profiles/kaltimku/.claude.json`
-and `~/.claude.json`. RUNBOOK step 12 re-adds it with
-`EXCALIDRAW_URL=https://vps-main.<tailnet>.ts.net`. Node's fetch trusts the
-Tailscale (Let's Encrypt) certificate, so no extra TLS setup. With the SSH
-tunnel (above) no MCP change is needed at all; pick one.
+and `~/.claude.json`.
+
+Both ways are prepared; the tunnel is used for now because it needs no config
+change and also covers the scripts. `switch-mcp.sh url <tailnet URL>` (dry run
+by default, `--apply` to run) re-adds it with `EXCALIDRAW_URL` in all three
+configs, for when the MCP should work without the tunnel (RUNBOOK step 14).
+Node's fetch trusts the Tailscale (Let's Encrypt) certificate, so no extra TLS
+setup.
 
 ## Security notes
 
@@ -137,9 +142,16 @@ Not tested: the compose stack itself, `tailscale-setup.sh`, the rclone upload
 (needs the bucket), and the Docker DNS resolver path (`127.0.0.11`), which
 only exists inside a container network.
 
-## Open questions for Thomas
+## Decisions 2026-12-02 (Thomas)
 
-1. Tunnel (no MCP change) or `EXCALIDRAW_URL` switch for the MCP, or both?
-2. Backup retention: keep everything (default) or set `RETENTION_DAYS`?
-3. Backup time 02:30 server time; the VPS time zone isn't known yet (RUNBOOK step 1).
-4. Is the VPS login user uid 1000? (assumed for `/srv/excalidraw/drawings`).
+1. Agent scripts: SSH tunnel + read-only local copy now.
+2. MCP: both ways prepared; tunnel (no MCP change) used for now.
+3. Backup retention: 90 days.
+
+## Still open
+
+- VPS time zone (backup at 02:30 server time) and the login uid (assumed
+  1000): RUNBOOK step 1 shows both.
+- SSH key login to the VPS is needed for the always-on tunnel unit. The
+  `vps-main` secret has an `SSH_KEY` field; check that `ssh "$VPS" true` works
+  without a password.

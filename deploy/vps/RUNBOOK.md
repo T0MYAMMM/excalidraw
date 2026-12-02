@@ -104,7 +104,7 @@ ssh -t "$VPS" 'sudo mkdir -p /srv/excalidraw/drawings /opt/excalidraw/releases \
 ## 6. Migrate the drawings (32 MB) **[yes]**
 
 The local stack is down, so nothing writes to `~/drawings` meanwhile. Don't run
-agent-section scripts between this step and step 11.
+agent-section scripts between this step and step 13.
 
 ```bash
 rsync -a --info=stats1 ~/drawings/ "$VPS":/srv/excalidraw/drawings/
@@ -174,8 +174,8 @@ ssh -t "$VPS" 'sudo install -d -m 700 /etc/excalidraw \
 ```
 
 Keys: see `backup.env.example` (`ENDPOINT`, `REGION`, `BUCKET`,
-`ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`; optional `BACKUP_PREFIX`,
-`RETENTION_DAYS`).
+`ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, and `RETENTION_DAYS=90` as decided
+2026-12-02; optional `BACKUP_PREFIX`).
 
 b) Install the script and the cron entry:
 
@@ -199,38 +199,63 @@ cd ~/tools/sumopod && SUMOPOD_SECRETS_DIR=~/hamish-mycroft/secrets/sumopod .venv
 
 Log on the VPS: `/var/log/excalidraw-backup.log`.
 
-## 12. Point the MCP server at the VPS **[yes]** (local config change)
+## 12. Tunnel: keep `http://localhost:3000` working in WSL **[yes]** (local)
 
-Not done yet. For each Claude profile:
+Decision 2026-12-02: use the SSH tunnel for now. Through it the agent scripts,
+`agy_sections.py` and the `excalidraw-files` MCP (default `EXCALIDRAW_URL`,
+unchanged) all reach the VPS, and Windows can open `http://localhost:3000`.
+Needs SSH **key** login to the VPS (`ssh "$VPS" true` without a password prompt).
+
+Always-on, as a systemd user unit (restarts itself, starts with WSL):
 
 ```bash
-for p in personal kaltimku; do
-  CLAUDE_CONFIG_DIR=~/.claude-profiles/$p claude mcp remove excalidraw-files --scope user
-  CLAUDE_CONFIG_DIR=~/.claude-profiles/$p claude mcp add excalidraw-files --scope user \
-    -e EXCALIDRAW_URL="https://vps-main.$TAILNET.ts.net" \
-    -- node ~/references/diagramming/excalidraw/mcp-server/index.mjs
-done
+mkdir -p ~/.config/systemd/user ~/.config/excalidraw
+echo "VPS=$VPS" > ~/.config/excalidraw/tunnel.env
+cp deploy/vps/excalidraw-tunnel.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now excalidraw-tunnel
+curl -sf http://localhost:3000/api/files | head -c 300; echo
 ```
 
-(The plain `~/.claude.json` has an `excalidraw-files` entry too; repeat
-without `CLAUDE_CONFIG_DIR` if that config is still used. For agy:
-`agy mcp remove excalidraw-files` then add it again with the same env.) Restart
-the Claude sessions afterwards. Check with `list_drawings`.
+On demand instead: `deploy/vps/tunnel.sh "$VPS"` (foreground, Ctrl+C to stop).
+Off: `systemctl --user disable --now excalidraw-tunnel`.
 
-Alternative that needs no MCP change: the SSH tunnel in NOTES.md
-("Agent scripts after the move").
+Don't start the old local Docker stack while the tunnel runs: both want port
+3000 (`tunnel.sh` refuses to start if the port is taken; the unit retries every 10 s).
 
-## 13. Retire the local copy **[yes]** (local)
+## 13. Retire the local folder and start the read-only copy **[yes]** (local)
 
-Once steps 9–11 pass, stop anything from writing to the old folder by renaming
-it, so a stray script fails loudly instead of editing a stale copy:
+Once steps 9–12 pass, rename the original folder so nothing edits a stale
+copy, then create the mirror that the direct-read scripts use:
 
 ```bash
 mv ~/drawings ~/drawings.pre-vps-20261202
+deploy/vps/pull-drawings.sh "$VPS"
 ```
 
-Keep it until a few nightly backups exist. For scripts that read
-`~/drawings` directly, see NOTES.md.
+`pull-drawings.sh` makes `~/drawings` an exact copy of the VPS folder, marked
+with `.vps-mirror`. Run it again before `validate.py`, `merge.mjs` or any
+`--dry-run`. It refuses to touch a `~/drawings` without the marker, so it can't
+overwrite the original. Never edit files in the mirror: writes go through the
+API (the tunnel), and the next pull overwrites local changes.
+
+Keep `~/drawings.pre-vps-20261202` until a few nightly backups exist.
+
+## 14. Optional later: MCP straight to the tailnet URL **[yes]** (local config change)
+
+Prepared, not chosen for now (the tunnel covers it). Use it if you want the MCP
+to work without the tunnel:
+
+```bash
+deploy/vps/switch-mcp.sh url "https://vps-main.$TAILNET.ts.net"          # prints the commands
+deploy/vps/switch-mcp.sh url "https://vps-main.$TAILNET.ts.net" --apply  # runs them
+deploy/vps/switch-mcp.sh local --apply                                   # back to the default
+```
+
+It re-registers `excalidraw-files` in `~/.claude-profiles/personal`,
+`~/.claude-profiles/kaltimku` and `~/.claude.json`. Restart the Claude
+sessions afterwards and check with `list_drawings`. For agy:
+`agy mcp remove excalidraw-files`, then add it again with
+`EXCALIDRAW_URL` set the same way.
 
 ## Updating later
 
@@ -265,9 +290,7 @@ Never unpack over the live folder.
   1. install the Tailscale Windows app and sign in to the same tailnet (the
      Windows node `<windows-node>` is registered but offline for 159 days), then
      open `https://vps-main.<tailnet>.ts.net`; or
-  2. without Tailscale on Windows: in WSL run
-     `ssh -N -L 3000:127.0.0.1:3000 "$VPS"` and open `http://localhost:3000`
-     (WSL forwards localhost ports to Windows). The same tunnel keeps the
-     agent scripts working, see NOTES.md.
+  2. without Tailscale on Windows: with the tunnel from step 12 running, open
+     `http://localhost:3000` (WSL forwards localhost ports to Windows).
 - HTTPS certificates must be enabled for the tailnet (they are: the WSL node
   already has a cert domain). MagicDNS must be on.

@@ -1,0 +1,19 @@
+# systemd user unit (WSL): keeps the localhost:3000 -> vps-main tunnel up.
+# Install (see RUNBOOK.md, "Tunnel"):
+#   mkdir -p ~/.config/systemd/user ~/.config/excalidraw
+#   echo 'VPS=<user>@vps-main' > ~/.config/excalidraw/tunnel.env
+#   cp deploy/vps/excalidraw-tunnel.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now excalidraw-tunnel
+# Needs SSH key login to the VPS (BatchMode: it never prompts).
+[Unit]
+Description=SSH tunnel localhost:3000 -> Excalidraw on vps-main (tailnet)
+After=network-online.target
+
+[Service]
+EnvironmentFile=%h/.config/excalidraw/tunnel.env
+ExecStart=/usr/bin/ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -L 127.0.0.1:3000:127.0.0.1:3000 ${VPS}
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
