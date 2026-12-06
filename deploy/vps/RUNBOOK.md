@@ -220,11 +220,11 @@ cd ~/tools/sumopod && SUMOPOD_SECRETS_DIR=~/hamish-mycroft/secrets/sumopod .venv
 
 Log on the VPS: `/var/log/excalidraw-backup.log`.
 
-## 12. Tunnel: keep `http://localhost:3000` working in WSL **[yes]** (local)
+## 12. Tunnel: keep `http://localhost:3579` working in WSL **[yes]** (local)
 
 Decision 2026-12-02: use the SSH tunnel for now. Through it the agent scripts,
 `agy_sections.py` and the `excalidraw-files` MCP (default `EXCALIDRAW_URL`,
-unchanged) all reach the VPS, and Windows can open `http://localhost:3000`.
+unchanged) all reach the VPS, and Windows can open `http://localhost:3579`.
 Needs SSH **key** login to the VPS (`ssh "$VPS" true` without a password prompt).
 
 Always-on, as a systemd user unit (restarts itself, starts with WSL):
@@ -234,7 +234,7 @@ mkdir -p ~/.config/systemd/user ~/.config/excalidraw
 echo "VPS=$VPS" > ~/.config/excalidraw/tunnel.env
 cp deploy/vps/excalidraw-tunnel.service ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now excalidraw-tunnel
-curl -sf http://localhost:3000/api/files | head -c 300; echo
+curl -sf http://localhost:3579/api/files | head -c 300; echo
 ```
 
 On demand instead: `deploy/vps/tunnel.sh "$VPS"` (foreground, Ctrl+C to stop).
@@ -312,10 +312,10 @@ Never unpack over the live folder.
      Windows node `<windows-node>` is registered but offline for 159 days), then
      open `https://vps-main.<tailnet>.ts.net`; or
   2. without Tailscale on Windows: with the tunnel from step 12 running, open
-     `http://localhost:3000` (WSL forwards localhost ports to Windows).
+     `http://localhost:3579` (WSL forwards localhost ports to Windows).
      **This is the setup in use (2026-12-02):** Thomas has no admin rights to
      install Tailscale on Windows. Verified: Windows `curl.exe` gets 200 from
-     `http://localhost:3000`. The tunnel unit runs with user lingering on, so it
+     `http://localhost:3579`. The tunnel unit runs with user lingering on, so it
      stays up while WSL runs, without an open terminal.
 - HTTPS certificates must be enabled for the tailnet (they are: the WSL node
   already has a cert domain). MagicDNS must be on.

@@ -2,7 +2,7 @@
 # Re-registers the excalidraw-files MCP server (user scope) in every Claude
 # config on this machine: ~/.claude-profiles/{personal,kaltimku} and ~/.claude.json.
 #
-#   deploy/vps/switch-mcp.sh local                       # default URL (localhost:3000, e.g. via the tunnel)
+#   deploy/vps/switch-mcp.sh local                       # default URL (localhost:3000; the tunnel serves 3579, so prefer: url http://localhost:3579)
 #   deploy/vps/switch-mcp.sh url https://vps-main.<tailnet>.ts.net
 #   ... --apply                                          # without it, only prints the commands
 #

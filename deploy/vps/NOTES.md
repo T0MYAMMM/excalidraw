@@ -79,10 +79,10 @@ The agy agents they start use the `excalidraw-files` MCP, which follows
 
 Decided 2026-12-02 (RUNBOOK steps 12–13):
 
-1. **SSH tunnel** `localhost:3000 → vps-main:127.0.0.1:3579` over the tailnet,
+1. **SSH tunnel** `localhost:3579 → vps-main:127.0.0.1:3579` over the tailnet,
    always on as the systemd user unit `excalidraw-tunnel.service` (or
-   `tunnel.sh` on demand). Every hard-coded `http://localhost:3000`, the MCP
-   default and a Windows browser on `localhost:3000` keep working. Port 3000
+   `tunnel.sh` on demand). Every hard-coded `http://localhost:3579`, the MCP
+   default and a Windows browser on `localhost:3579` keep working. Port 3579
    on the VPS stays loopback-only.
 2. **Read-only mirror** for the direct reads: `pull-drawings.sh` makes
    `~/drawings` an rsync copy of the VPS folder (marker `.vps-mirror`; refuses
@@ -175,9 +175,25 @@ Steps 1–13 run with Thomas's yes; step 14 (MCP URL switch) not run, the tunnel
   lists the drawing; rembg 503).
 - Drawings migrated (5 files, identical hashes). Backup installed; first
   archive 5.3 MB in the bucket; cron 02:30 VPS time (01:30 WIB), 90-day retention.
-- WSL: `excalidraw-tunnel.service` (systemd user unit) active, localhost:3000
+- WSL: `excalidraw-tunnel.service` (systemd user unit) active, localhost:3579
   reaches the VPS. Original folder kept as `~/drawings.pre-vps-20261202`;
   `~/drawings` is now the `.vps-mirror` copy (`pull-drawings.sh` to refresh).
 - Two runbook fixes found on the way: `/srv/excalidraw` must be 755 (750
   locked `ubuntu` out of the drawings folder), and the hash check sorts with
   `LC_ALL=C` (WSL and the VPS sort `.trash/` differently).
+
+## Port 3579 everywhere (2026-12-06, Thomas via Merlin)
+
+- VPS: the app is on `127.0.0.1:3579` (`APP_PORT`, release `865b6b81e`);
+  `tailscale serve` proxies to it. Nothing on 3000 any more.
+- WSL tunnel forwards only `localhost:3579` (the extra 3000 forward is gone).
+- The 12 agent-section scripts in the main checkout (`createClient(...)`,
+  `agy_sections.py` `API`, `link_services.mjs` `BASE_URL`) now say
+  `http://localhost:3579`. This change is **uncommitted** in the main checkout,
+  next to the agent-sections work in progress there; commit it with that work.
+  The table above still shows the old URL as found on 2026-12-02.
+- MCP `excalidraw-files` re-registered with `EXCALIDRAW_URL=http://localhost:3579`
+  in `~/.claude-profiles/{personal,kaltimku}/.claude.json`, `~/.claude.json`
+  and agy. Running Claude/agy sessions pick it up after a restart.
+- Element links already in the drawing that point to `http://localhost:3000/...`
+  (made by `link_services.mjs`) no longer open; new runs write 3579 links.
