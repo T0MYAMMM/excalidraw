@@ -305,11 +305,11 @@ Never unpack over the live folder.
 
 ## Reaching it from Windows / WSL
 
-- **WSL**: Tailscale already runs inside WSL (node `<wsl-node>`), so
+- **WSL**: Tailscale already runs inside WSL (its own tailnet node), so
   `https://vps-main.<tailnet>.ts.net` works from WSL as soon as step 3 is done.
 - **Windows browser**, either:
   1. install the Tailscale Windows app and sign in to the same tailnet (the
-     Windows node `<windows-node>` is registered but offline for 159 days), then
+     Windows node is registered but long offline), then
      open `https://vps-main.<tailnet>.ts.net`; or
   2. without Tailscale on Windows: with the tunnel from step 12 running, open
      `http://localhost:3579` (WSL forwards localhost ports to Windows).
